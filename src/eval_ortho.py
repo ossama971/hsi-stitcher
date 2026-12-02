@@ -31,6 +31,16 @@ def _project(H, pts):
     return p[:, :2] / p[:, 2:3]
 
 
+def rescale_matrix(src_shape, dst_shape):
+    """Map pixel coords of an image to the same image resized to dst_shape.
+
+    Pixel-centre aligned, as cv2.resize and image pyramids sample:
+    x_dst = (x_src + 0.5) * r - 0.5, per axis."""
+    ry = dst_shape[0] / src_shape[0]
+    rx = dst_shape[1] / src_shape[1]
+    return np.array([[rx, 0, (rx - 1) / 2], [0, ry, (ry - 1) / 2], [0, 0, 1.0]])
+
+
 @dataclass
 class OrthoFrame:
     gray: np.ndarray        # ortho at working scale, uint8
@@ -60,8 +70,8 @@ def ortho_frame(ctx):
     s0 = base.scale_at((w / 2, h / 2))
     L = int(np.clip(round(base.long_side / s0), ORTHO_MIN_PX, ORTHO_MAX_PX))
     g = ortho_mod.load_ortho(ctx.ortho_path, L)
-    r = g.shape[1] / o2000.shape[1]
-    return OrthoFrame(gray=g, long_side=max(g.shape), H=np.diag([r, r, 1.0]) @ H_po)
+    return OrthoFrame(gray=g, long_side=max(g.shape),
+                      H=rescale_matrix(o2000.shape, g.shape) @ H_po)
 
 
 def grid_cells(mask, n=20):
@@ -209,7 +219,8 @@ def tre(ctx, of, landmarks):
 def save_landmarks(path, landmarks, of, source):
     """Write landmarks.json, recording the ortho scale the points were made at."""
     keep = [{k: v for k, v in l.items()} for l in landmarks]
-    payload = {"source": source, "ortho_long_side": int(of.long_side), "landmarks": keep}
+    payload = {"source": source, "ortho_long_side": int(of.long_side),
+               "ortho_shape": [int(v) for v in of.gray.shape[:2]], "landmarks": keep}
     with open(path, "w") as f:
         json.dump(payload, f, indent=2)
 
@@ -220,11 +231,15 @@ def load_landmarks(path, of):
     Returns (landmarks, source)."""
     with open(path) as f:
         payload = json.load(f)
-    r = of.long_side / float(payload.get("ortho_long_side") or of.long_side)
+    shape = payload.get("ortho_shape")
+    if shape is None:                            # older file: long side only, same aspect
+        r = of.long_side / float(payload.get("ortho_long_side") or of.long_side)
+        shape = (of.gray.shape[0] / r, of.gray.shape[1] / r)
+    A = rescale_matrix(shape, of.gray.shape)
     lms = payload["landmarks"]
     for l in lms:
         if l.get("ortho_xy") is not None:
-            l["ortho_xy"] = [l["ortho_xy"][0] * r, l["ortho_xy"][1] * r]
+            l["ortho_xy"] = [float(v) for v in _project(A, l["ortho_xy"])[0]]
     return lms, payload.get("source", "auto")
 
 

@@ -70,13 +70,30 @@ def test_landmarks_rescaled_on_load(tmp_path, stitched_png_run):
     lms = auto_landmarks(ctx, of)
     path = tmp_path / "landmarks.json"
     save_landmarks(path, lms, of, "auto")
-    of2 = dataclasses.replace(of, long_side=of.long_side * 2)
+    h, w = of.gray.shape
+    of2 = dataclasses.replace(of, gray=np.zeros((2 * h, 2 * w), np.uint8),
+                              long_side=of.long_side * 2)
     loaded, source = load_landmarks(path, of2)
     assert source == "auto"
     for a, b in zip(lms, loaded):
         if a["accepted"]:
-            assert np.allclose(np.array(b["ortho_xy"]), 2 * np.array(a["ortho_xy"]))
+            # pixel-centre aligned resize: x2 = (x + 0.5) * 2 - 0.5
+            assert np.allclose(np.array(b["ortho_xy"]), 2 * np.array(a["ortho_xy"]) + 0.5)
             assert b["pano_xy"] == pytest.approx(a["pano_xy"])
+
+
+def test_rescale_is_pixel_centre_aligned():
+    from eval_ortho import rescale_matrix
+    cy, cx = 1201.3, 903.7
+    yy, xx = np.mgrid[0:2000, 0:1600].astype(np.float32)
+    big = np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2) / (2 * 15.0 ** 2)).astype(np.float32)
+    small = cv2.resize(big, (400, 500), interpolation=cv2.INTER_AREA)   # r = 4
+    sy, sx = np.mgrid[0:500, 0:400]
+    wgt = np.where(small > 0.05 * small.max(), small, 0)
+    c_small = np.array([(sx * wgt).sum() / wgt.sum(), (sy * wgt).sum() / wgt.sum(), 1.0])
+    mapped = rescale_matrix(small.shape, big.shape) @ c_small
+    # a corner-aligned scale would land (r - 1) / 2 = 1.5 px off
+    assert abs(mapped[0] - cx) < 0.1 and abs(mapped[1] - cy) < 0.1
 
 
 def test_similarity_drops_when_misaligned(stitched_png_run):
