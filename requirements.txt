@@ -5,3 +5,4 @@ tifffile
 imagecodecs
 PyQt6
 rawpy
+matplotlib
