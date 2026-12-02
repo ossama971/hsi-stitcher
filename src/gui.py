@@ -587,6 +587,13 @@ class MainWindow(QWidget):
         d = getattr(self, "_out_dir", None)
         if not d:
             return
+        old = getattr(self, "_lm_win", None)
+        if old is not None and old.isVisible():
+            if Path(old.session.out_dir) == Path(d):
+                old.raise_()                         # already open: bring it forward
+                old.activateWindow()
+                return
+            old.close()                              # another run's window: close (waits)
         try:
             from landmarks_tool import LandmarkWindow
             self._lm_win = LandmarkWindow(d)

@@ -87,3 +87,29 @@ def test_session_ignores_stale_landmarks(run):
     assert LandmarkSession(run).source == "auto"
     s.save()                                         # saved by the tool: current stitch
     assert LandmarkSession(run).source == "mixed"
+
+
+def test_save_eval_twice_does_not_crash(run, qapp):
+    from landmarks_tool import LandmarkWindow
+    w = LandmarkWindow(run)
+    w._save_eval()
+    first = w._thread
+    w._save_eval()                                   # clicked again while evaluating
+    assert w._thread is first
+    assert not w.save_btn.isEnabled()
+    first.wait(300000)
+    qapp.processEvents()
+    assert w.save_btn.isEnabled()
+    w.close()
+
+
+def test_gui_reuses_open_landmark_window(run, qapp):
+    import gui
+    win = gui.MainWindow()
+    win._out_dir = str(run)
+    win._open_landmarks()
+    first = win._lm_win
+    win._open_landmarks()                            # clicked again: raise, don't replace
+    assert win._lm_win is first
+    first.close()
+    win.close()

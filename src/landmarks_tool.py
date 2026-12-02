@@ -149,8 +149,8 @@ def _make_window_class():
     class EvalThread(QtCore.QThread):
         done = QtCore.pyqtSignal(str)
 
-        def __init__(self, out_dir):
-            super().__init__()
+        def __init__(self, out_dir, parent=None):
+            super().__init__(parent)                 # parented: never GC'd while running
             self.out_dir = out_dir
 
         def run(self):
@@ -183,6 +183,7 @@ def _make_window_class():
                 b = QtWidgets.QPushButton(text)
                 b.clicked.connect(slot)
                 bar.addWidget(b)
+            self.save_btn = b                        # last button: Save & re-evaluate
             bar.addStretch(1)
             lay.addLayout(bar)
             views = QtWidgets.QSplitter()
@@ -290,11 +291,18 @@ def _make_window_class():
             super().keyPressEvent(e)
 
         def _save_eval(self):
+            if self._thread is not None and self._thread.isRunning():
+                return                               # one evaluation at a time
             self.session.save()
             self._status("saved; re-evaluating…")
-            self._thread = EvalThread(str(self.session.out_dir))
-            self._thread.done.connect(lambda msg: self._status(msg))
+            self.save_btn.setEnabled(False)
+            self._thread = EvalThread(str(self.session.out_dir), parent=self)
+            self._thread.done.connect(self._eval_done)
             self._thread.start()
+
+        def _eval_done(self, msg):
+            self.save_btn.setEnabled(True)
+            self._status(msg)
 
         def closeEvent(self, e):
             if self._thread is not None:
