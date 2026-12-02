@@ -846,6 +846,14 @@ def stitch(tiles_dir, ortho_path, out_dir, artwork_name, progress_cb=None, param
     (out_dir / "placement.json").write_text(json.dumps(report, indent=2))
     print(f"  [stage 6 took {stage_seconds['6']:.1f}s]")
     print(f"done in {now - clk['start']:.1f}s. outputs in {out_dir}")
+    if evaluate:                                     # opt-in; never fails the stitch
+        try:
+            import evaluate as evaluate_mod
+            evaluate_mod.run(out_dir)
+        except Exception:
+            import traceback
+            print("  evaluation failed (stitch outputs are complete):\n"
+                  + traceback.format_exc())
     return report
 
 
