@@ -62,6 +62,16 @@ a = Analysis(
         'modality',
         'envi_io',
         'ortho',
+        # evaluation (src/evaluate.py shadows an unrelated PyPI "evaluate";
+        # pathex=src keeps ours first)
+        'evaluate',
+        'eval_context',
+        'eval_overlap',
+        'eval_ortho',
+        'eval_spectra',
+        'eval_figures',
+        'landmarks_tool',
+        'matplotlib.backends.backend_agg',
         # rawpy optional import guard: if rawpy not installed the GUI still works
         'rawpy',
     ],

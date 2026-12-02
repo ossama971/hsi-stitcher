@@ -25,7 +25,7 @@ from PyQt6.QtWidgets import (
     QFileDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QFormLayout,
     QProgressBar, QPlainTextEdit, QSplitter, QFrame, QMessageBox, QSizePolicy,
     QScrollArea, QDialog, QDialogButtonBox, QSpinBox, QDoubleSpinBox,
-    QGraphicsView, QGraphicsScene,
+    QGraphicsView, QGraphicsScene, QCheckBox,
 )
 
 import stitcher
@@ -326,10 +326,11 @@ class Worker(QThread):
     finished_ok = pyqtSignal(str, str)
     failed = pyqtSignal(str)
 
-    def __init__(self, bil, orth, out, name, params):
+    def __init__(self, bil, orth, out, name, params, evaluate=False):
         super().__init__()
         self._args = (bil, orth, out, name)
         self._params = params
+        self._evaluate = evaluate
 
     def run(self):
         bil, orth, out, name = self._args
@@ -338,7 +339,7 @@ class Worker(QThread):
         try:
             stitcher.stitch(bil, orth, out, name,
                             progress_cb=lambda i, t, m: self.progress.emit(i, t, m),
-                            params=self._params)
+                            params=self._params, evaluate=self._evaluate)
             self.finished_ok.emit(out, name.strip() or "pano")
         except Exception as exc:
             self.log.emit("\n" + traceback.format_exc())
@@ -449,6 +450,20 @@ class MainWindow(QWidget):
         self.detect_lbl.setObjectName("Subtitle")
         lay.addWidget(self.detect_lbl)
 
+        eval_row = QHBoxLayout()
+        self.eval_chk = QCheckBox("Evaluate after stitching")
+        self.eval_chk.setChecked(False)
+        self.eval_chk.setToolTip("Score the result (alignment, landmark error vs ortho, "
+                                 "losslessness, seam visibility) into <output>/evaluation")
+        self.landmarks_btn = QPushButton("Edit landmarks…")
+        self.landmarks_btn.setEnabled(False)
+        self.landmarks_btn.setToolTip("Review or replace the evaluation landmarks")
+        self.landmarks_btn.clicked.connect(self._open_landmarks)
+        eval_row.addWidget(self.eval_chk)
+        eval_row.addWidget(self.landmarks_btn)
+        eval_row.addStretch(1)
+        lay.addLayout(eval_row)
+
         btn_row = QHBoxLayout()
         adv = QPushButton("Advanced…"); adv.clicked.connect(self._open_advanced)
         self.open_btn = QPushButton("Open output folder")
@@ -536,7 +551,8 @@ class MainWindow(QWidget):
                              self.orth_edit.text().strip(),
                              self.out_edit.text().strip(),
                              self.name_edit.text().strip(),
-                             dict(self._params))
+                             dict(self._params),
+                             evaluate=self.eval_chk.isChecked())
         self.worker.progress.connect(self._on_progress)
         self.worker.log.connect(self._on_log)
         self.worker.finished_ok.connect(self._on_done)
@@ -564,7 +580,19 @@ class MainWindow(QWidget):
         self.seam_viewer.set_image(Path(out_dir) / "seam_map.png")
         self._out_dir = out_dir
         self.open_btn.setEnabled(True)
+        self.landmarks_btn.setEnabled(True)
         self._finish_worker()
+
+    def _open_landmarks(self):
+        d = getattr(self, "_out_dir", None)
+        if not d:
+            return
+        try:
+            from landmarks_tool import LandmarkWindow
+            self._lm_win = LandmarkWindow(d)
+            self._lm_win.show()
+        except Exception as exc:
+            QMessageBox.critical(self, "Landmarks", f"Could not open the landmark tool:\n{exc}")
 
     def _on_fail(self, msg):
         self.bar.setFormat("failed")

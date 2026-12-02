@@ -1,0 +1,77 @@
+import json
+import os
+import shutil
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from landmarks_tool import LandmarkSession  # noqa: E402
+
+
+@pytest.fixture
+def run(tmp_path, stitched_png_run):
+    dst = tmp_path / "run"
+    shutil.copytree(stitched_png_run, dst)
+    return dst
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    from PyQt6.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])
+
+
+def test_session_source_transitions(run):
+    s = LandmarkSession(run)
+    assert s.source == "auto"
+    first = next(l for l in s.landmarks if l["accepted"])
+    s.move(first["id"], pano_xy=[first["pano_xy"][0] + 1, first["pano_xy"][1]])
+    assert s.source == "mixed"
+    s.repick()
+    assert s.source == "auto"
+    for l in list(s.landmarks):
+        s.delete(l["id"])
+    for i in range(3):
+        s.add([100 + 50 * i, 100], [100 + 50 * i, 100])
+    assert s.source == "manual"
+    saved = json.loads(s.save().read_text())
+    assert saved["source"] == "manual" and len(saved["landmarks"]) == 3
+
+
+def test_session_delete_only_is_mixed(run):
+    s = LandmarkSession(run)
+    s.delete(s.landmarks[0]["id"])
+    assert s.source == "mixed"                    # an edited auto set must not be re-picked
+
+
+def test_session_current_tre_follows_moves(run):
+    s = LandmarkSession(run)
+    l = next(l for l in s.landmarks if l["accepted"])
+    assert s.current_tre(l["id"]) < 0.5
+    s.move(l["id"], pano_xy=[l["pano_xy"][0] + 5, l["pano_xy"][1]])
+    assert s.current_tre(l["id"]) == pytest.approx(5.0, abs=0.5)
+
+
+def test_session_set_scale(run):
+    s = LandmarkSession(run)
+    assert s.set_scale((0, 0), (100, 0), 10.0) == pytest.approx(1.0)
+    assert json.loads((run / "evaluation" / "scale.json").read_text())["mm_per_px"] == \
+        pytest.approx(1.0)
+
+
+def test_window_smoke(run, qapp):
+    from landmarks_tool import LandmarkWindow
+    w = LandmarkWindow(run)
+    w.show()
+    qapp.processEvents()
+    assert w.marker_count() == len(w.session.landmarks)
+    w.close()
+
+
+def test_gui_has_evaluation_controls(qapp):
+    import gui
+    win = gui.MainWindow()
+    assert not win.eval_chk.isChecked()
+    assert not win.landmarks_btn.isEnabled()
+    win.close()
