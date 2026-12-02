@@ -17,8 +17,12 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from eval_context import RunError, load_run
-from eval_ortho import auto_landmarks, load_landmarks, ortho_frame, save_landmarks, similarity, tre
+from eval_context import RunError, load_run, run_fingerprint
+from eval_ortho import (auto_landmarks, landmarks_match_run, load_landmarks, ortho_frame,
+                        save_landmarks, similarity, tre)
+
+STALE = ("{what} was made for a different stitch of this folder "
+         "(re-stitched since); {action}")
 from eval_overlap import overlap_alignment
 from eval_spectra import lossless_exhaustive, seam_visibility
 
@@ -35,13 +39,20 @@ FIELDS = (
 )
 
 
-def resolve_scale(out_dir, mm_per_px=None):
-    """mm per pano px: explicit argument > evaluation/scale.json > None."""
+def resolve_scale(out_dir, mm_per_px=None, fingerprint=None):
+    """mm per pano px: explicit argument > evaluation/scale.json > None.
+
+    With a fingerprint, a scale.json saved for another stitch is ignored."""
     if mm_per_px:
         return float(mm_per_px)
     f = Path(out_dir) / "evaluation" / "scale.json"
     if f.is_file():
-        v = json.loads(f.read_text()).get("mm_per_px")
+        data = json.loads(f.read_text())
+        if fingerprint is not None and data.get("run_fingerprint") != fingerprint:
+            print("  warning: " + STALE.format(what="evaluation/scale.json",
+                                               action="mm not reported; set the scale again"))
+            return None
+        v = data.get("mm_per_px")
         return float(v) if v else None
     return None
 
@@ -104,7 +115,10 @@ def _pick_landmarks(ctx, of, ev_dir, landmarks, n):
     if landmarks == "keep" and lm_path.is_file():
         lms, src = load_landmarks(lm_path, of)
         if src in ("manual", "mixed"):
-            return lms, src
+            if landmarks_match_run(lm_path, ctx.fingerprint):
+                return lms, src
+            print("  warning: " + STALE.format(what="evaluation/landmarks.json",
+                                               action="using automatic landmarks"))
     return auto_landmarks(ctx, of, n), "auto"
 
 
@@ -116,16 +130,16 @@ def run(out_dir, tiles_dir=None, ortho_path=None, landmarks="keep", n_landmarks=
     ev.mkdir(exist_ok=True)
     of = ortho_frame(ctx)
     lms, source = _pick_landmarks(ctx, of, ev, landmarks, n_landmarks)
-    save_landmarks(ev / "landmarks.json", lms, of, source)
+    save_landmarks(ev / "landmarks.json", lms, of, source, fingerprint=ctx.fingerprint)
     m1 = overlap_alignment(ctx)
     m2 = tre(ctx, of, lms)
     m5 = seam_visibility(ctx)
-    scale = resolve_scale(out_dir, mm_per_px)
+    scale = resolve_scale(out_dir, mm_per_px, ctx.fingerprint)
     m1_json = {k: v for k, v in m1.items() if k != "points"}
     m1_json["n_points"] = len(m1["points"])
     metrics = {"run": _run_facts(ctx), "M1": m1_json, "M2": m2, "M3": similarity(ctx, of),
                "M4": lossless_exhaustive(ctx), "M5": m5, "landmark_source": source,
-               "mm_per_px": scale,
+               "mm_per_px": scale, "run_fingerprint": ctx.fingerprint,
                "config": {"n_landmarks": n_landmarks, "ortho_long_side": of.long_side,
                           "m1": m1["config"], "m2": {"template": 41, "min_ncc": 0.6,
                                                      "ambiguity": 0.9},
@@ -173,6 +187,11 @@ def summarize(run_dirs, out_csv):
         if not f.is_file():
             raise RunError(f"{d} has not been evaluated yet (no evaluation/metrics.csv)")
         rows.append(next(csv.DictReader(f.open())))
+        done = json.loads((Path(d) / "evaluation" / "metrics.json").read_text())
+        now = run_fingerprint(json.loads((Path(d) / "placement.json").read_text()))
+        if done.get("run_fingerprint") != now:
+            print(f"warning: evaluation of {d} is stale (the folder was re-stitched after "
+                  "it was evaluated); re-run evaluate on it")
     out_csv = Path(out_csv)
     _write_csv(out_csv, rows)
 

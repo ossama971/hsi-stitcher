@@ -19,7 +19,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from eval_context import load_run
-from eval_ortho import auto_landmarks, load_landmarks, ortho_frame, save_landmarks, tre
+from eval_ortho import (auto_landmarks, landmarks_match_run, load_landmarks, ortho_frame,
+                        save_landmarks, tre)
 
 
 class LandmarkSession:
@@ -31,7 +32,7 @@ class LandmarkSession:
         self.ctx = load_run(self.out_dir)
         self.of = ortho_frame(self.ctx)
         path = self.ev_dir / "landmarks.json"
-        if path.is_file():
+        if path.is_file() and landmarks_match_run(path, self.ctx.fingerprint):
             self.landmarks, src = load_landmarks(path, self.of)
             self._dirty = src != "auto"
         else:
@@ -89,14 +90,15 @@ class LandmarkSession:
         mm_per_px = 10.0 * float(distance_cm) / d_px
         self.ev_dir.mkdir(exist_ok=True)
         (self.ev_dir / "scale.json").write_text(json.dumps(
-            {"mm_per_px": mm_per_px, "p1": list(map(float, p1)), "p2": list(map(float, p2)),
+            {"mm_per_px": mm_per_px, "run_fingerprint": self.ctx.fingerprint, "p1": list(map(float, p1)), "p2": list(map(float, p2)),
              "distance_cm": float(distance_cm)}, indent=2))
         return mm_per_px
 
     def save(self):
         self.ev_dir.mkdir(exist_ok=True)
         path = self.ev_dir / "landmarks.json"
-        save_landmarks(path, self.landmarks, self.of, self.source)
+        save_landmarks(path, self.landmarks, self.of, self.source,
+                       fingerprint=self.ctx.fingerprint)
         return path
 
 

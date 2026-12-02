@@ -75,3 +75,15 @@ def test_gui_has_evaluation_controls(qapp):
     assert not win.eval_chk.isChecked()
     assert not win.landmarks_btn.isEnabled()
     win.close()
+
+
+def test_session_ignores_stale_landmarks(run):
+    from eval_ortho import save_landmarks
+    s = LandmarkSession(run)
+    s.delete(s.landmarks[0]["id"])
+    s.ev_dir.mkdir(exist_ok=True)
+    save_landmarks(s.ev_dir / "landmarks.json", s.landmarks, s.of, "mixed",
+                   fingerprint="0123456789abcdef")    # made for an earlier stitch
+    assert LandmarkSession(run).source == "auto"
+    s.save()                                         # saved by the tool: current stitch
+    assert LandmarkSession(run).source == "mixed"

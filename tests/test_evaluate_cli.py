@@ -42,7 +42,8 @@ def test_manual_landmarks_respected(tmp_path, stitched_png_run):
     of = ortho_frame(ctx)
     six = [l for l in auto_landmarks(ctx, of) if l["accepted"]][:6]
     (run / "evaluation").mkdir()
-    save_landmarks(run / "evaluation" / "landmarks.json", six, of, "manual")
+    save_landmarks(run / "evaluation" / "landmarks.json", six, of, "manual",
+                   fingerprint=ctx.fingerprint)
     m = evaluate.run(run, landmarks="keep", figures=False)
     assert m["landmark_source"] == "manual" and m["M2"]["n_total"] == 6
 
@@ -99,3 +100,41 @@ def test_stitch_survives_evaluation_error(tmp_path, monkeypatch, capsys):
     for f in ("VIS_pano.tif", "VIS_pano_rgb.png", "seam_map.png", "placement.json"):
         assert (out / f).is_file()
     assert "evaluation failed" in capsys.readouterr().out
+
+
+def test_stale_manual_landmarks_ignored(tmp_path, stitched_png_run, capsys):
+    run = _copy(stitched_png_run, tmp_path)
+    ctx = load_run(run)
+    of = ortho_frame(ctx)
+    six = [l for l in auto_landmarks(ctx, of) if l["accepted"]][:6]
+    (run / "evaluation").mkdir()
+    # landmarks made for an earlier stitch of this folder
+    save_landmarks(run / "evaluation" / "landmarks.json", six, of, "manual",
+                   fingerprint="0123456789abcdef")
+    m = evaluate.run(run, landmarks="keep", figures=False)
+    assert m["landmark_source"] == "auto" and m["M2"]["n_total"] >= 20
+    assert "different stitch" in capsys.readouterr().out
+    assert m["run_fingerprint"] == ctx.fingerprint
+
+
+def test_stale_scale_ignored(tmp_path, stitched_png_run, capsys):
+    run = _copy(stitched_png_run, tmp_path)
+    fp = load_run(run).fingerprint
+    (run / "evaluation").mkdir()
+    f = run / "evaluation" / "scale.json"
+    f.write_text(json.dumps({"mm_per_px": 0.5, "run_fingerprint": "0123456789abcdef"}))
+    assert evaluate.resolve_scale(run, fingerprint=fp) is None
+    assert "different stitch" in capsys.readouterr().out
+    f.write_text(json.dumps({"mm_per_px": 0.5, "run_fingerprint": fp}))
+    assert evaluate.resolve_scale(run, fingerprint=fp) == 0.5
+
+
+def test_summarize_warns_on_stale_evaluation(tmp_path, stitched_png_run, capsys):
+    run = _copy(stitched_png_run, tmp_path)
+    evaluate.run(run, figures=False)
+    rep = json.loads((run / "placement.json").read_text())
+    rep["pano_to_ortho_H"][0][2] += 1.0              # the folder was re-stitched since
+    (run / "placement.json").write_text(json.dumps(rep))
+    capsys.readouterr()
+    evaluate.summarize([run], tmp_path / "t.csv")
+    assert "stale" in capsys.readouterr().out

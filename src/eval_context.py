@@ -26,6 +26,16 @@ import modality
 import stitcher
 
 
+def run_fingerprint(report):
+    """Short hash of a stitch's geometry: changes whenever the folder is
+    re-stitched, so evaluation files can be tied to the mosaic they describe."""
+    import hashlib
+    key = json.dumps([report.get("homographies_T_H"), report.get("canvas_before_rotation"),
+                      report.get("rotation_k", 0), report.get("pano_to_ortho_H")],
+                     sort_keys=True)
+    return hashlib.sha1(key.encode()).hexdigest()[:16]
+
+
 class RunError(Exception):
     """A run folder that cannot be evaluated (message says what to do)."""
 
@@ -44,6 +54,10 @@ class RunContext:
     label: np.ndarray   # (H, W) int16, pre-rotation, -1 = hole
     tile_maps: list     # as stitcher.build_maps
     rot_k: int
+
+    @property
+    def fingerprint(self):
+        return run_fingerprint(self.report)
 
     @property
     def pano_path(self):

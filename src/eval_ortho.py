@@ -216,13 +216,21 @@ def tre(ctx, of, landmarks):
     return {"n_total": len(landmarks), "n_accepted": len(per), **stats, "per_landmark": per}
 
 
-def save_landmarks(path, landmarks, of, source):
-    """Write landmarks.json, recording the ortho scale the points were made at."""
+def save_landmarks(path, landmarks, of, source, fingerprint=None):
+    """Write landmarks.json, recording the ortho scale the points were made at
+    and the stitch (run fingerprint) they belong to."""
     keep = [{k: v for k, v in l.items()} for l in landmarks]
-    payload = {"source": source, "ortho_long_side": int(of.long_side),
+    payload = {"source": source, "run_fingerprint": fingerprint,
+               "ortho_long_side": int(of.long_side),
                "ortho_shape": [int(v) for v in of.gray.shape[:2]], "landmarks": keep}
     with open(path, "w") as f:
         json.dump(payload, f, indent=2)
+
+
+def landmarks_match_run(path, fingerprint):
+    """True if landmarks.json was saved for the stitch with this fingerprint."""
+    with open(path) as f:
+        return json.load(f).get("run_fingerprint") == fingerprint
 
 
 def load_landmarks(path, of):
