@@ -113,3 +113,48 @@ def test_gui_reuses_open_landmark_window(run, qapp):
     assert win._lm_win is first
     first.close()
     win.close()
+
+
+def _first_accepted(w):
+    return next(l for l in w.session.landmarks if l["accepted"])
+
+
+def test_marker_drag_moves_landmark(run, qapp):
+    from PyQt6.QtCore import QPointF
+    from PyQt6.QtWidgets import QGraphicsItem
+    from landmarks_tool import LandmarkWindow
+    w = LandmarkWindow(run)
+    l = _first_accepted(w)
+    x0, y0 = l["pano_xy"]
+    item = w.marker(l["id"], "pano")
+    assert item.flags() & QGraphicsItem.GraphicsItemFlag.ItemIsMovable
+    item.setPos(item.pos() + QPointF(5.0, 0.0))     # what a drag does to the item
+    item.released()                                  # what the mouse release triggers
+    moved = next(x for x in w.session.landmarks if x["id"] == l["id"])
+    assert moved["pano_xy"] == pytest.approx([x0 + 5.0, y0])
+    assert w.session.source == "mixed" and "TRE" in w.status.text()
+    w.close()
+
+
+def test_selection_shows_live_tre(run, qapp):
+    from landmarks_tool import LandmarkWindow
+    w = LandmarkWindow(run)
+    l = _first_accepted(w)
+    w.marker(l["id"], "ortho").setSelected(True)
+    qapp.processEvents()
+    assert f"landmark {l['id']}: TRE" in w.status.text()
+    w.close()
+
+
+def test_zoom_is_synchronised(run, qapp):
+    from PyQt6.QtCore import QPointF
+    from landmarks_tool import LandmarkWindow
+    w = LandmarkWindow(run)
+    o0, p0 = w.ortho_view.transform().m11(), w.pano_view.transform().m11()
+    w.pano_view.wheel_zoom(1.25, QPointF(100.0, 100.0))
+    assert w.pano_view.transform().m11() == pytest.approx(p0 * 1.25)
+    assert w.ortho_view.transform().m11() == pytest.approx(o0 * 1.25)
+    w.ortho_view.wheel_zoom(0.8, QPointF(100.0, 100.0))
+    assert w.ortho_view.transform().m11() == pytest.approx(o0 * 1.25 * 0.8)
+    assert w.pano_view.transform().m11() == pytest.approx(p0 * 1.25 * 0.8)
+    w.close()

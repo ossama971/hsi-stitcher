@@ -139,12 +139,49 @@ def _make_window_class():
             self.setDragMode(QtWidgets.QGraphicsView.DragMode.NoDrag if on
                              else QtWidgets.QGraphicsView.DragMode.ScrollHandDrag)
 
+        zoomed = QtCore.pyqtSignal(float, float, float)     # factor, scene x, y
+
+        def wheel_zoom(self, factor, scene_pos):
+            """Zoom this view and announce it so the paired view can follow."""
+            self.zoom(factor)
+            self.zoomed.emit(factor, scene_pos.x(), scene_pos.y())
+
+        def wheelEvent(self, e):
+            if self._has:
+                self.wheel_zoom(1.25 if e.angleDelta().y() > 0 else 0.8,
+                                self.mapToScene(e.position().toPoint()))
+            else:
+                super().wheelEvent(e)
+
         def mousePressEvent(self, e):
             if self.picking and e.button() == QtCore.Qt.MouseButton.LeftButton:
                 p = self.mapToScene(e.position().toPoint())
                 self.clicked.emit(p.x(), p.y())
                 return
             super().mousePressEvent(e)
+
+    class Marker(QtWidgets.QGraphicsEllipseItem):
+        """A draggable landmark marker; reports its new centre on release."""
+
+        def __init__(self, xy, r, pen, lid, which, on_release):
+            super().__init__(xy[0] - r, xy[1] - r, 2 * r, 2 * r)
+            self.setPen(pen)
+            self.lid, self.which, self._on_release = lid, which, on_release
+            self.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
+            self.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsMovable)
+            self.setData(0, lid)
+
+        def centre(self):
+            c = self.mapToScene(self.rect().center())
+            return c.x(), c.y()
+
+        def released(self):
+            if self.pos() != QtCore.QPointF(0, 0):          # it was actually dragged
+                self._on_release(self)
+
+        def mouseReleaseEvent(self, e):
+            super().mouseReleaseEvent(e)
+            self.released()
 
     class EvalThread(QtCore.QThread):
         done = QtCore.pyqtSignal(str)
@@ -192,6 +229,13 @@ def _make_window_class():
             self.ortho_view.show_pixmap(_pixmap(self.session.of.gray))
             self.pano_view.clicked.connect(lambda x, y: self._clicked("pano", x, y))
             self.ortho_view.clicked.connect(lambda x, y: self._clicked("ortho", x, y))
+            H = self.session.of.H
+            self.pano_view.zoomed.connect(lambda f, x, y: self._follow(self.ortho_view, f, H, x, y))
+            self.ortho_view.zoomed.connect(
+                lambda f, x, y: self._follow(self.pano_view, f, np.linalg.inv(H), x, y))
+            for v in (self.pano_view, self.ortho_view):
+                v.scene().selectionChanged.connect(self._selection_changed)
+            self._markers = {}
             views.addWidget(self.pano_view)
             views.addWidget(self.ortho_view)
             lay.addWidget(views, 1)
@@ -204,11 +248,39 @@ def _make_window_class():
         def marker_count(self):
             return len(self._items)
 
+        def marker(self, lid, which):
+            """The marker item of landmark lid in the "pano" or "ortho" view."""
+            return self._markers[(lid, which)]
+
+        def _follow(self, view, factor, H, x, y):
+            """Apply the other view's zoom here, centred on the mapped point."""
+            p = H @ np.array([x, y, 1.0])
+            view.zoom(factor)
+            view.centerOn(p[0] / p[2], p[1] / p[2])
+
+        def _marker_released(self, m):
+            xy = m.centre()
+            self.session.move(m.lid, pano_xy=xy if m.which == "pano" else None,
+                              ortho_xy=xy if m.which == "ortho" else None)
+            t = self.session.current_tre(m.lid)
+            self._status("" if t is None else f"landmark {m.lid} moved: TRE {t:.2f} px")
+            QtCore.QTimer.singleShot(0, self._draw)      # redraw outside the item's event
+
+        def _selection_changed(self):
+            sel = [it for v in (self.pano_view, self.ortho_view)
+                   for it in v.scene().selectedItems() if isinstance(it, Marker)]
+            if sel:
+                t = self.session.current_tre(sel[0].lid)
+                self._status(f"landmark {sel[0].lid}: TRE "
+                             + ("n/a" if t is None else f"{t:.2f} px"))
+
         def _draw(self):
             for view_items in self._items:
                 for it in view_items:
-                    it.scene().removeItem(it)
+                    if it.scene() is not None:
+                        it.scene().removeItem(it)
             self._items = []
+            self._markers = {}
             r = 6
             for l in self.session.landmarks:
                 color = QtGui.QColor("#3ddc84" if l.get("accepted") else "#ff5c5c")
@@ -220,9 +292,10 @@ def _make_window_class():
                     if xy is None:
                         continue
                     sc = view.scene()
-                    e = sc.addEllipse(xy[0] - r, xy[1] - r, 2 * r, 2 * r, pen)
-                    e.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
-                    e.setData(0, l["id"])
+                    which = "pano" if key == "pano_xy" else "ortho"
+                    e = Marker(xy, r, pen, l["id"], which, self._marker_released)
+                    sc.addItem(e)
+                    self._markers[(l["id"], which)] = e
                     t = sc.addSimpleText(str(l["id"]))
                     t.setBrush(color)
                     t.setPos(xy[0] + r, xy[1] + r)
