@@ -3,6 +3,11 @@ import numpy as np
 import cv2
 import pytest
 
+# loosened thresholds: the synthetic scene yields fewer SIFT inliers than real data
+SYNTH_PARAMS = {"MIN_INLIERS": 12, "MIN_ANCHOR_INLIERS": 10}
+
+TILE_H, TILE_W = 800, 650
+
 
 def _scene(seed=0, H=1400, W=1100):
     """A SIFT-friendly synthetic painting: many high-contrast random shapes."""
@@ -19,26 +24,47 @@ def _scene(seed=0, H=1400, W=1100):
     return img
 
 
+def _boxes(H, W):
+    """2x2 grid of overlapping crops: name -> (y, x) top-left."""
+    return {
+        "tile_00": (0, 0),
+        "tile_01": (0, W - TILE_W),
+        "tile_02": (H - TILE_H, 0),
+        "tile_03": (H - TILE_H, W - TILE_W),
+    }
+
+
+def write_png_fixture(root):
+    """4 overlapping RGB PNG tiles cropped from one scene + the scene as ortho.
+
+    Returns (tiles_dir, ortho_path)."""
+    scene = _scene()
+    H, W = scene.shape[:2]
+    tiles_dir = root / "VIS"
+    tiles_dir.mkdir(parents=True)
+    for name, (y, x) in _boxes(H, W).items():
+        crop = scene[y:y + TILE_H, x:x + TILE_W]
+        cv2.imwrite(str(tiles_dir / f"{name}.png"), cv2.cvtColor(crop, cv2.COLOR_RGB2BGR))
+    ortho_path = root / "ortho.png"
+    cv2.imwrite(str(ortho_path), cv2.cvtColor(scene, cv2.COLOR_RGB2BGR))
+    return tiles_dir, ortho_path
+
+
 @pytest.fixture
 def synthetic_modality(tmp_path):
     """4 overlapping RGB tiles cut from one scene + the scene as the ortho.
 
     Tiles are crops, so they overlap pairwise AND match the ortho strongly."""
-    scene = _scene()
-    H, W = scene.shape[:2]
-    th, tw = 800, 650
-    boxes = {                              # 2x2 grid with generous overlap
-        "tile_00": (0, 0),
-        "tile_01": (0, W - tw),
-        "tile_02": (H - th, 0),
-        "tile_03": (H - th, W - tw),
-    }
-    bil_dir = tmp_path / "VIS"
-    bil_dir.mkdir()
-    for name, (y, x) in boxes.items():
-        crop = scene[y:y + th, x:x + tw]
-        cv2.imwrite(str(bil_dir / f"{name}.png"), cv2.cvtColor(crop, cv2.COLOR_RGB2BGR))
-    ortho_path = tmp_path / "ortho.png"
-    cv2.imwrite(str(ortho_path), cv2.cvtColor(scene, cv2.COLOR_RGB2BGR))
-    out_dir = tmp_path / "out"
-    return dict(tiles_dir=bil_dir, ortho_path=ortho_path, out_dir=out_dir)
+    tiles_dir, ortho_path = write_png_fixture(tmp_path)
+    return dict(tiles_dir=tiles_dir, ortho_path=ortho_path, out_dir=tmp_path / "out")
+
+
+@pytest.fixture(scope="session")
+def stitched_png_run(tmp_path_factory):
+    """A finished stitch of the synthetic PNG scene; returns its output folder."""
+    import stitcher
+    root = tmp_path_factory.mktemp("png_run")
+    tiles_dir, ortho_path = write_png_fixture(root)
+    out = root / "out"
+    stitcher.stitch(str(tiles_dir), str(ortho_path), str(out), "VIS", params=SYNTH_PARAMS)
+    return out

@@ -468,6 +468,22 @@ def normalize_scale(Hs, k, g, shape):
 # ----------------------------------------------------------------------------
 # rasterization and assembly
 # ----------------------------------------------------------------------------
+def tile_source_coords(Ht, k, g, box):
+    """Continuous sensor coords of one tile for every canvas pixel in `box`.
+
+    Ht: tile -> canvas homography (canvas translation included).
+    box: (by0, by1, bx0, bx1) canvas rows/cols, half-open.
+    Returns (sx, sy) float64 arrays of shape (by1-by0, bx1-bx0). Rounding them
+    gives exactly the nearest-neighbor maps the mosaic is assembled from."""
+    by0, by1, bx0, bx1 = box
+    ys, xs = np.mgrid[by0:by1, bx0:bx1]               # canvas grid for this box
+    pts = np.stack([xs.ravel(), ys.ravel(), np.ones(xs.size)], axis=0)
+    inv = np.linalg.inv(Ht) @ pts                     # canvas -> ideal tile coords
+    und = np.stack([inv[0] / inv[2], inv[1] / inv[2]], axis=-1)
+    sen = distort_pts(und, k, g)                      # ideal -> actual sensor px
+    return sen[:, 0].reshape(ys.shape), sen[:, 1].reshape(ys.shape)
+
+
 def build_maps(Hs, k, shape, g):
     """Canvas bounds, per-tile rounded (distortion-aware) inverse maps,
     Voronoi label map."""
@@ -494,12 +510,9 @@ def build_maps(Hs, k, shape, g):
         bx1 = min(int(np.ceil(tc[:, 0].max())) + 5, W)
         by1 = min(int(np.ceil(tc[:, 1].max())) + 5, Hh)
         ys, xs = np.mgrid[by0:by1, bx0:bx1]           # canvas grid for this tile box
-        pts = np.stack([xs.ravel(), ys.ravel(), np.ones(xs.size)], axis=0)
-        inv = np.linalg.inv(Ht) @ pts                 # canvas -> ideal tile coords
-        und = np.stack([inv[0] / inv[2], inv[1] / inv[2]], axis=-1)
-        sen = distort_pts(und, k, g)                  # ideal -> actual sensor px
-        ix = np.rint(sen[:, 0]).reshape(ys.shape).astype(np.int32)  # nearest source col
-        iy = np.rint(sen[:, 1]).reshape(ys.shape).astype(np.int32)  # nearest source row
+        sx, sy = tile_source_coords(Ht, k, g, (by0, by1, bx0, bx1))
+        ix = np.rint(sx).astype(np.int32)             # nearest source col
+        iy = np.rint(sy).astype(np.int32)             # nearest source row
         valid = (ix >= 0) & (ix < w) & (iy >= 0) & (iy < h)         # inside this tile?
         d = (xs - wc[0]) ** 2 + (ys - wc[1]) ** 2     # squared dist to tile center
         sub_l = label[by0:by1, bx0:bx1]
@@ -656,9 +669,36 @@ def seam_palette(n):
 
 
 # ----------------------------------------------------------------------------
+# run provenance helpers
+# ----------------------------------------------------------------------------
+def _peak_rss_mb():
+    """Peak resident memory of this process in MB (None where unavailable)."""
+    try:
+        import resource
+    except ImportError:                               # Windows
+        return None
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    # ru_maxrss is bytes on macOS, KiB on Linux
+    return float(rss) / 1e6 if sys.platform == "darwin" else float(rss) / 1e3
+
+
+def _version():
+    """`git describe` of the source tree, or "unknown" (e.g. packaged app)."""
+    import subprocess
+    try:
+        out = subprocess.run(["git", "describe", "--always", "--dirty"],
+                             cwd=os.path.dirname(os.path.abspath(__file__)),
+                             capture_output=True, text=True, timeout=5)
+        return out.stdout.strip() or "unknown"
+    except Exception:
+        return "unknown"
+
+
+# ----------------------------------------------------------------------------
 # main entry point
 # ----------------------------------------------------------------------------
-def stitch(tiles_dir, ortho_path, out_dir, artwork_name, progress_cb=None, params=None):
+def stitch(tiles_dir, ortho_path, out_dir, artwork_name, progress_cb=None, params=None,
+           evaluate=False):
     """Run the full V3 ortho-anchored pipeline. Writes outputs to `out_dir`.
 
     Accepts any modality folder (ENVI BIL, or PNG/JPG/TIFF/NEF image tiles);
@@ -673,10 +713,12 @@ def stitch(tiles_dir, ortho_path, out_dir, artwork_name, progress_cb=None, param
     import modality
 
     clk = {"start": time.time(), "last": time.time()}
+    stage_seconds = {}
 
     def step(i, msg):
         now = time.time()
         if i > 1:
+            stage_seconds[str(i - 1)] = round(now - clk["last"], 3)
             print(f"  [stage {i - 1} took {now - clk['last']:.1f}s]")
         clk["last"] = now
         print(f"[{i}/6] {msg}")
@@ -788,9 +830,22 @@ def stitch(tiles_dir, ortho_path, out_dir, artwork_name, progress_cb=None, param
         "pairs": per_pair,
         "homographies_T_H": {tiles[t]: (T @ Hs[t]).tolist() for t in range(len(tiles))},
     }
+    now = time.time()
+    stage_seconds["6"] = round(now - clk["last"], 3)
+    report["provenance"] = {
+        "tiles_dir": str(Path(tiles_dir).resolve()),
+        "ortho_path": str(Path(ortho_path).resolve()),
+        "artwork": name,
+        "params": {k_: globals()[k_] for k_ in TUNABLE_PARAMS},
+        "stage_seconds": stage_seconds,
+        "total_seconds": round(now - clk["start"], 3),
+        "peak_rss_mb": _peak_rss_mb(),
+        "orthostitch_version": _version(),
+        "date": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
     (out_dir / "placement.json").write_text(json.dumps(report, indent=2))
-    print(f"  [stage 6 took {time.time() - clk['last']:.1f}s]")
-    print(f"done in {time.time() - clk['start']:.1f}s. outputs in {out_dir}")
+    print(f"  [stage 6 took {stage_seconds['6']:.1f}s]")
+    print(f"done in {now - clk['start']:.1f}s. outputs in {out_dir}")
     return report
 
 
@@ -801,8 +856,10 @@ def main():
     ap.add_argument("--ortho", required=True, help="ortho reference image (tif/png/jpg)")
     ap.add_argument("--out", required=True, help="output directory")
     ap.add_argument("--name", required=True, help="artwork name (output filename prefix)")
+    ap.add_argument("--evaluate", action="store_true",
+                    help="run the evaluation (src/evaluate.py) after stitching")
     args = ap.parse_args()
-    stitch(args.tiles, args.ortho, args.out, args.name)
+    stitch(args.tiles, args.ortho, args.out, args.name, evaluate=args.evaluate)
 
 
 if __name__ == "__main__":
