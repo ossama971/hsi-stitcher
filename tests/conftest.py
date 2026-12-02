@@ -59,12 +59,110 @@ def synthetic_modality(tmp_path):
     return dict(tiles_dir=tiles_dir, ortho_path=ortho_path, out_dir=tmp_path / "out")
 
 
+HSI_WAVELENGTHS = (450, 500, 550, 600, 650, 700)
+
+
+def write_hsi_fixture(root, gains=None):
+    """The same 2x2 crops as 6-band float32 ENVI BIL cubes (+ RGB scene ortho).
+
+    Bands: R, G, B, (R+G)/2, 0.7*B, mean, in [0, 1], with seeded noise
+    (sigma 0.005) added to the scene before cropping so overlaps agree exactly.
+    gains: {tile_index: factor} multiplies that tile's cube before writing.
+    Returns (tiles_dir, ortho_path)."""
+    import envi_io
+    scene = _scene()
+    H, W = scene.shape[:2]
+    rgb = scene.astype(np.float32) / 255.0
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    cube = np.stack([r, g, b, (r + g) / 2, 0.7 * b, rgb.mean(-1)], axis=1)  # (H, 6, W)
+    cube += np.random.default_rng(1).normal(0, 0.005, cube.shape).astype(np.float32)
+    hdr = {"wavelength units": "Nanometers", "reflectance scale factor": "1.0",
+           "wavelength": [str(w) for w in HSI_WAVELENGTHS]}
+    tiles_dir = root / "HSI"
+    tiles_dir.mkdir(parents=True)
+    for t, (name, (y, x)) in enumerate(_boxes(H, W).items()):
+        tile = cube[y:y + TILE_H, :, x:x + TILE_W]
+        if gains and t in gains:
+            tile = tile * np.float32(gains[t])
+        envi_io.write_bil(tiles_dir / f"{name}.bil", tile, hdr, "synthetic test tile")
+    ortho_path = root / "ortho.png"
+    cv2.imwrite(str(ortho_path), cv2.cvtColor(scene, cv2.COLOR_RGB2BGR))
+    return tiles_dir, ortho_path
+
+
 @pytest.fixture(scope="session")
 def stitched_png_run(tmp_path_factory):
-    """A finished stitch of the synthetic PNG scene; returns its output folder."""
+    """A finished stitch of the synthetic PNG scene; returns its output folder.
+
+    Shared by all tests: copy it before modifying anything inside."""
     import stitcher
     root = tmp_path_factory.mktemp("png_run")
     tiles_dir, ortho_path = write_png_fixture(root)
     out = root / "out"
     stitcher.stitch(str(tiles_dir), str(ortho_path), str(out), "VIS", params=SYNTH_PARAMS)
     return out
+
+
+@pytest.fixture(scope="session")
+def stitched_hsi_run(tmp_path_factory):
+    """A finished stitch of the synthetic 6-band ENVI scene (output prefix HSI)."""
+    import stitcher
+    root = tmp_path_factory.mktemp("hsi_run")
+    tiles_dir, ortho_path = write_hsi_fixture(root)
+    out = root / "out"
+    stitcher.stitch(str(tiles_dir), str(ortho_path), str(out), "HSI", params=SYNTH_PARAMS)
+    return out
+
+
+@pytest.fixture(scope="session")
+def stitched_rotated_run(tmp_path_factory, stitched_png_run):
+    """The PNG run with its outputs rotated by rot90 k=1, as the stitcher writes
+    a run whose panorama had to be turned to match the ortho.
+
+    Anchoring puts the mosaic in the ortho frame, so a sideways ortho alone
+    never yields rotation_k != 0; this rebuilds that state from a real run."""
+    import json
+    import shutil
+    import tifffile
+    out = tmp_path_factory.mktemp("rot_run") / "out"
+    shutil.copytree(stitched_png_run, out)
+    pano = tifffile.imread(str(out / "VIS_pano.tif"))
+    w_old = pano.shape[1]
+    tifffile.imwrite(str(out / "VIS_pano.tif"), np.ascontiguousarray(np.rot90(pano, 1)),
+                     photometric="rgb")
+    for png in ("VIS_pano_rgb.png", "seam_map.png"):
+        img = cv2.imread(str(out / png))
+        cv2.imwrite(str(out / png), np.ascontiguousarray(np.rot90(img, 1)))
+    rep = json.loads((out / "placement.json").read_text())
+    # new post-rotation px (x', y') came from old (w_old-1-y', x')
+    r_inv = np.array([[0, -1, w_old - 1], [1, 0, 0], [0, 0, 1]], float)
+    rep["pano_to_ortho_H"] = (np.array(rep["pano_to_ortho_H"]) @ r_inv).tolist()
+    rep["rotation_k"] = 1
+    (out / "placement.json").write_text(json.dumps(rep, indent=2))
+    return out
+
+
+SHIFT_PX = 2.0
+
+
+@pytest.fixture(scope="session")
+def stitched_shifted_run(tmp_path_factory):
+    """PNG scene stitched with tile index 1 rendered SHIFT_PX px off in x.
+
+    The error is injected after bundle adjustment, so the mosaic really carries
+    it (and stays lossless). Returns (out_dir, shifted_tile_index)."""
+    import stitcher
+    root = tmp_path_factory.mktemp("shift_run")
+    tiles_dir, ortho_path = write_png_fixture(root)
+    out = root / "out"
+    orig = stitcher.normalize_scale
+
+    def shifted(Hs, k, g, shape):
+        Hs = orig(Hs, k, g, shape)
+        Hs[1] = np.array([[1, 0, SHIFT_PX], [0, 1, 0], [0, 0, 1]], float) @ Hs[1]
+        return Hs
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(stitcher, "normalize_scale", shifted)
+        stitcher.stitch(str(tiles_dir), str(ortho_path), str(out), "VIS", params=SYNTH_PARAMS)
+    return out, 1

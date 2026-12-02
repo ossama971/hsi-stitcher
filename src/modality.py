@@ -24,6 +24,14 @@ REG_MAX_PX = 1600       # registration proxy long-side cap (photographic tiles)
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".nef")
 
 
+def _stretch_u8(img):
+    """1-99 % percentile stretch to uint8 (no CLAHE): the evaluation's
+    measurement image, kept free of local contrast changes."""
+    img = np.asarray(img, np.float64)
+    lo, hi = np.percentile(img, (1, 99))
+    return (np.clip((img - lo) / (hi - lo + 1e-12), 0, 1) * 255).astype(np.uint8)
+
+
 def _reg_from_gray(gray_full):
     """1-99% stretch + CLAHE + downscale to REG_MAX_PX. Returns the uint8 proxy."""
     long_side = max(gray_full.shape[:2])
@@ -63,9 +71,22 @@ class EnviLoader:
     def cube(self, i):
         return self._cubes[i]                    # memmap, lazy
 
+    @property
+    def wavelengths(self):
+        return self._wl
+
     def reg(self, i):
         import stitcher
         return stitcher.registration_image(self._cubes[i], self._b_lo, self._b_hi), 1.0
+
+    def measure(self, i):
+        """Full-res uint8 measurement image: mean of the registration band
+        range, 1-99 % stretch, no CLAHE (evaluation only)."""
+        cube = self._cubes[i]
+        acc = np.zeros((cube.shape[0], cube.shape[2]), np.float64)
+        for b in range(self._b_lo, self._b_hi):
+            acc += cube[:, b, :]
+        return _stretch_u8(acc / (self._b_hi - self._b_lo))
 
     def preview(self, pano):
         # hyperspectral: synthesize a contrast-stretched pseudo-RGB (radiance
@@ -160,18 +181,27 @@ class ImageLoader:
             self._cache.pop(self._lru.pop(0), None)
         return cube
 
+    wavelengths = None                           # photographic: no spectral axis
+
+    def _gray_full(self, i):
+        """Full-res grayscale of tile i (luminance for RGB)."""
+        cube = self.cube(i)
+        if self.n_bands == 1:
+            return cube[:, 0, :]
+        img = np.transpose(cube, (0, 2, 1))      # (h, w, bands) RGB
+        rgb8 = img if img.dtype == np.uint8 else \
+            cv2.normalize(img, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+        return cv2.cvtColor(rgb8, cv2.COLOR_RGB2GRAY)
+
+    def measure(self, i):
+        """Full-res uint8 measurement image: luminance, 1-99 % stretch, no
+        CLAHE (evaluation only)."""
+        return _stretch_u8(self._gray_full(i))
+
     def reg(self, i):
         # derive the proxy from the cached full decode (no extra decode), then
         # downscale; inv_scale maps proxy coords back to full-res tile px
-        cube = self.cube(i)
-        if self.n_bands == 1:
-            gray_full = cube[:, 0, :]
-        else:
-            img = np.transpose(cube, (0, 2, 1))  # (h, w, bands) RGB
-            rgb8 = img if img.dtype == np.uint8 else \
-                cv2.normalize(img, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
-            gray_full = cv2.cvtColor(rgb8, cv2.COLOR_RGB2GRAY)
-        gray = _reg_from_gray(gray_full)
+        gray = _reg_from_gray(self._gray_full(i))
         inv_scale = max(self.shape) / max(gray.shape)
         return gray, inv_scale
 
