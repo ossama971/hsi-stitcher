@@ -32,7 +32,7 @@ def test_seam_crop_picks_only_tiles_sharing_a_seam(stitched_shifted_run):
     lab = ctx.label_post()
     for p in picks:
         cx, cy = p["centre"]
-        a, b = (ctx.loader.names.index(n) for n in p["pair"].split("-"))
+        a, b = p["mask_idx"]
         win = lab[max(cy - 3, 0):cy + 4, max(cx - 3, 0):cx + 4]
         assert (win == a).any() and (win == b).any()
     assert picks[0]["median_px"] >= picks[1]["median_px"] >= picks[2]["median_px"]
@@ -46,3 +46,16 @@ def test_figures_survive_empty_metrics(stitched_png_run, tmp_path):
     paths = make_figures(ctx, of, empty_m1, [], empty_m2, seam_visibility(ctx),
                          tmp_path / "figures")
     assert len(paths) == len(FIGURES) and all(cv2.imread(str(p)) is not None for p in paths)
+
+
+def test_hyphenated_tile_names_evaluate(tmp_path):
+    import evaluate
+    import stitcher
+    from tests.conftest import SYNTH_PARAMS, write_png_fixture
+    tiles, ortho = write_png_fixture(tmp_path, rename=lambda n: n.replace("_", "-"))
+    out = tmp_path / "out"
+    stitcher.stitch(str(tiles), str(ortho), str(out), "VIS", params=SYNTH_PARAMS)
+    m = evaluate.run(out)                         # figures included
+    pairs = m["M1"]["per_pair"].values()
+    assert pairs and all({"a", "b"} <= set(v) and "-" in v["a"] for v in pairs)
+    assert (out / "evaluation" / "figures" / "seam_crops.png").is_file()

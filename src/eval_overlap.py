@@ -95,7 +95,9 @@ def overlap_alignment(ctx, patch=48, stride=24, min_std=8.0, min_response=0.15,
                 mags.append(mag)
                 points.append((box[2] + x + patch / 2, box[0] + y + patch / 2, mag))
         if mags or failed:
-            per_pair[f"{names[i]}-{names[j]}"] = {"n_patches": len(mags), "n_failed": failed,
+            # key is for reading only; never parse it (tile names may contain "-")
+            per_pair[f"{names[i]}-{names[j]}"] = {"a": names[i], "b": names[j],
+                                                  "n_patches": len(mags), "n_failed": failed,
                                                   **_stats(mags)}
             all_mags += mags
             failed_total += failed

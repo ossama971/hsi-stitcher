@@ -34,9 +34,10 @@ def _boxes(H, W):
     }
 
 
-def write_png_fixture(root):
+def write_png_fixture(root, rename=None):
     """4 overlapping RGB PNG tiles cropped from one scene + the scene as ortho.
 
+    rename: optional fn(name) -> file stem (e.g. to test unusual tile names).
     Returns (tiles_dir, ortho_path)."""
     scene = _scene()
     H, W = scene.shape[:2]
@@ -44,7 +45,8 @@ def write_png_fixture(root):
     tiles_dir.mkdir(parents=True)
     for name, (y, x) in _boxes(H, W).items():
         crop = scene[y:y + TILE_H, x:x + TILE_W]
-        cv2.imwrite(str(tiles_dir / f"{name}.png"), cv2.cvtColor(crop, cv2.COLOR_RGB2BGR))
+        stem = rename(name) if rename else name
+        cv2.imwrite(str(tiles_dir / f"{stem}.png"), cv2.cvtColor(crop, cv2.COLOR_RGB2BGR))
     ortho_path = root / "ortho.png"
     cv2.imwrite(str(ortho_path), cv2.cvtColor(scene, cv2.COLOR_RGB2BGR))
     return tiles_dir, ortho_path

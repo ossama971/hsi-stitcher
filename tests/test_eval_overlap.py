@@ -19,8 +19,8 @@ def test_detects_injected_shift(stitched_shifted_run):
     ctx = load_run(run)
     m1 = overlap_alignment(ctx)
     bad = ctx.loader.names[shifted]
-    with_bad = {p: v for p, v in m1["per_pair"].items() if bad in p.split("-")}
-    others = {p: v for p, v in m1["per_pair"].items() if bad not in p.split("-")}
+    with_bad = {p: v for p, v in m1["per_pair"].items() if bad in (v["a"], v["b"])}
+    others = {p: v for p, v in m1["per_pair"].items() if bad not in (v["a"], v["b"])}
     assert with_bad and others
     for p, v in with_bad.items():
         assert abs(v["median_px"] - SHIFT_PX) <= 0.5, (p, v)

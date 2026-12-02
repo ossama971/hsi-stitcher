@@ -177,7 +177,7 @@ def seam_crop_picks(ctx, m1):
     for pair, v in m1.get("per_pair", {}).items():
         if v.get("median_px") is None:
             continue
-        ia, ib = (names.index(n) for n in pair.split("-"))
+        ia, ib = names.index(v["a"]), names.index(v["b"])
         ys, xs = np.nonzero(_seam_mask(lab, ia, ib))
         if ys.size == 0:
             continue
