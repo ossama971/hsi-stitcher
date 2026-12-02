@@ -337,9 +337,17 @@ so the HSI path (BIL read-back, per-band M5) is tested too.
 - Measurement image has no CLAHE. de Vries found CLAHE adds noise for
   intensity-based measures.
 - Photo modalities are supported, but every threshold is tuned for HSI first.
-- Landmark acceptance thresholds (NCC ≥ 0.5, ambiguity 0.9) and patch sizes are
-  starting values, tuned once on the three HSI artworks and then frozen for the
-  paper.
+- Landmark acceptance thresholds and patch sizes were starting values, tuned once
+  on the three HSI artworks (2026-12-02) and now frozen for the paper:
+  - **Landmark NCC gate 0.6** (raised from 0.5). At 0.5, Inmaculada accepted one
+    false match (NCC 0.516, 28.7 px error, background texture). 0.6 removes it and
+    keeps 20/20 landmarks on all three artworks; 0.7 changes nothing further.
+  - Ambiguity 0.9 and template 41 px unchanged.
+  - M1 values unchanged (patch 48 px, stride 24, min std 8, response ≥ 0.15,
+    |shift| < 12 px). Failed patches are 8.0 % / 1.8 % / 12.7 % on Pedro José /
+    Inmaculada / Croke, under the 30 % trigger.
+- M1 uses iterative phase correlation. A single windowed 48 px correlation is
+  biased toward zero: it read a known 2 px shift as 1.17 px.
 - `--evaluate` and the GUI checkbox default to off, so stitching speed is
   unchanged.
 - mm is never derived automatically. It comes only from `--mm-per-px` or a

@@ -89,7 +89,7 @@ def _subpixel(res, mx, my):
     return dx, dy
 
 
-def match_landmark(pano_gray, of, p, template=41, min_ncc=0.5, ambiguity=0.9):
+def match_landmark(pano_gray, of, p, template=41, min_ncc=0.6, ambiguity=0.9):
     """Locate pano point p on the ortho. Returns (q or None, peak NCC)."""
     half = template // 2
     q0 = _project(of.H, p)[0]
@@ -118,7 +118,7 @@ def match_landmark(pano_gray, of, p, template=41, min_ncc=0.5, ambiguity=0.9):
     return np.array([cx0 + mx + half + dx, cy0 + my + half + dy]), float(best)
 
 
-def auto_landmarks(ctx, of, n=20, template=41, min_ncc=0.5, ambiguity=0.9,
+def auto_landmarks(ctx, of, n=20, template=41, min_ncc=0.6, ambiguity=0.9,
                    tries_per_cell=30, global_tries=200):
     """n spread, independently matched landmarks (deterministic).
 

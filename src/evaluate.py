@@ -127,7 +127,7 @@ def run(out_dir, tiles_dir=None, ortho_path=None, landmarks="keep", n_landmarks=
                "M4": lossless_exhaustive(ctx), "M5": m5, "landmark_source": source,
                "mm_per_px": scale,
                "config": {"n_landmarks": n_landmarks, "ortho_long_side": of.long_side,
-                          "m1": m1["config"], "m2": {"template": 41, "min_ncc": 0.5,
+                          "m1": m1["config"], "m2": {"template": 41, "min_ncc": 0.6,
                                                      "ambiguity": 0.9},
                           "m3": {"bins": 64, "frac": 0.10}}}
     (ev / "metrics.json").write_text(json.dumps(metrics, indent=2))
