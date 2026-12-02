@@ -63,3 +63,21 @@ def test_seam_ratio_rises_with_gain(tmp_path, stitched_hsi_run):
 def test_seam_visibility_photo_has_no_wavelengths(stitched_png_run):
     m5 = seam_visibility(load_run(stitched_png_run))
     assert [r["wavelength_nm"] for r in m5["per_band"]] == [None, None, None]
+
+
+def test_texture_pairs_sampled_with_bounded_memory():
+    import tracemalloc
+    from eval_spectra import texture_pairs
+    lab = np.zeros((6000, 6000), np.int16)     # ~ a 36 MP photographic canvas
+    lab[:, 3000:] = 1
+    lab[:100] = -1
+    tracemalloc.start()
+    ia, ib = texture_pairs(lab, 200_000, np.random.default_rng(0))
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert ia.size == ib.size == 200_000
+    a, b = lab.ravel()[ia], lab.ravel()[ib]
+    assert (a >= 0).all() and (a == b).all()
+    assert peak < 150e6                         # full enumeration needed ~2.9 GB here
+    again = texture_pairs(lab, 200_000, np.random.default_rng(0))
+    assert np.array_equal(ia, again[0])

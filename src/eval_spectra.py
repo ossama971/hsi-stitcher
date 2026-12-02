@@ -62,6 +62,33 @@ def seam_pairs(label):
     return _neighbour_pairs(label, seam=True)
 
 
+def texture_pairs(label, n, rng, max_rounds=20):
+    """Up to n random 4-neighbour pairs inside one tile (same label >= 0).
+
+    Sampled directly instead of enumerating every pair, so memory stays small
+    on gigapixel-scale photographic canvases."""
+    H, W = label.shape
+    flat = label.ravel()
+    out_a, out_b, got = [], [], 0
+    for _ in range(max_rounds):
+        m = 2 * (n - got) + 1000
+        vert = rng.random(m) < 0.5
+        y = rng.integers(0, max(H - 1, 1), m)
+        x = rng.integers(0, max(W - 1, 1), m)
+        a = y * W + x
+        b = np.where(vert, a + W, a + 1)
+        ok = (flat[a] >= 0) & (flat[a] == flat[b])
+        take = min(n - got, int(ok.sum()))
+        out_a.append(a[ok][:take])
+        out_b.append(b[ok][:take])
+        got += take
+        if got >= n:
+            break
+    if not out_a:
+        return np.zeros(0, np.int64), np.zeros(0, np.int64)
+    return np.concatenate(out_a), np.concatenate(out_b)
+
+
 def _subsample(ia, ib, n, rng):
     if ia.size > n:
         sel = np.sort(rng.choice(ia.size, n, replace=False))
@@ -84,7 +111,7 @@ def seam_visibility(ctx, max_pairs=200_000):
     pano = ctx.pano()
     W = ctx.label.shape[1]
     sa, sb = _subsample(*seam_pairs(ctx.label), max_pairs, rng)
-    ta, tb = _subsample(*_neighbour_pairs(ctx.label, seam=False), max_pairs, rng)
+    ta, tb = texture_pairs(ctx.label, max_pairs, rng)
     seam = _median_step(pano, sa, sb, W) if sa.size else np.full(pano.shape[1], np.nan)
     tex = _median_step(pano, ta, tb, W) if ta.size else np.full(pano.shape[1], np.nan)
     with np.errstate(divide="ignore", invalid="ignore"):
