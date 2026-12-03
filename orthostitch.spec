@@ -78,8 +78,13 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=['src/rthook_cv2.py'],
-    # matplotlib is NOT excluded: the evaluation figures (eval_figures) need it
-    excludes=['tkinter', 'pandas', 'IPython', 'notebook'],
+    # matplotlib is NOT excluded: the evaluation figures (eval_figures) need it.
+    # The ML / data-science stacks below are never used; they only get pulled in
+    # through optional imports (e.g. scipy tries torch) when installed where the
+    # app is built, adding ~800 MB. tests/test_build_spec.py guards both lists.
+    excludes=['tkinter', 'pandas', 'IPython', 'notebook',
+              'torch', 'torchvision', 'transformers', 'datasets', 'tensorflow',
+              'jax', 'dask', 'xarray', 'seaborn', 'sklearn', 'skimage'],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     noarchive=False,

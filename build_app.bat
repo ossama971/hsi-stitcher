@@ -5,8 +5,11 @@ REM Usage:
 REM   build_app.bat            normal build (dist\ folder)
 REM   build_app.bat --onefile  single-file .exe variant (slower start-up)
 REM
-REM Requirements: Python 3.9+ in PATH, requirements.txt already installed.
-REM   pip install -r requirements.txt
+REM Requirements: Python 3.9+ in PATH.
+REM The script builds from its own clean virtual environment holding only
+REM requirements.txt + PyInstaller, so other packages in your Python (torch, ...)
+REM cannot leak into the app: %LOCALAPPDATA%\orthostitch\build-venv, or set
+REM BUILD_VENV=... The first run downloads the dependencies.
 
 setlocal
 cd /d "%~dp0"
@@ -14,9 +17,17 @@ cd /d "%~dp0"
 set ONEFILE=0
 for %%A in (%*) do if "%%A"=="--onefile" set ONEFILE=1
 
-REM ── install / upgrade PyInstaller ─────────────────────────────────────────
-echo ==> Installing / upgrading PyInstaller …
-pip install --quiet --upgrade pyinstaller
+REM ── isolated build environment ────────────────────────────────────────────
+if "%BUILD_VENV%"=="" set "BUILD_VENV=%LOCALAPPDATA%\orthostitch\build-venv"
+if not exist "%BUILD_VENV%\Scripts\python.exe" (
+    echo ==> Creating build environment in %BUILD_VENV% …
+    python -m venv "%BUILD_VENV%"
+    if errorlevel 1 goto :err
+)
+set "PY=%BUILD_VENV%\Scripts\python.exe"
+echo ==> Installing requirements + PyInstaller into the build environment …
+"%PY%" -m pip install --quiet --upgrade pip
+"%PY%" -m pip install --quiet -r requirements.txt pyinstaller
 if errorlevel 1 goto :err
 
 REM ── clean previous build artefacts ────────────────────────────────────────
@@ -28,7 +39,7 @@ if exist __pycache__\ rmdir /s /q __pycache__
 REM ── build ─────────────────────────────────────────────────────────────────
 if "%ONEFILE%"=="1" (
     echo ==> Building single-file variant …
-    pyinstaller --clean --noconfirm ^
+    "%PY%" -m PyInstaller --clean --noconfirm ^
         --onefile ^
         --windowed ^
         --name OrthoStitch ^
@@ -48,7 +59,7 @@ if "%ONEFILE%"=="1" (
     echo =^=^> Built: dist\OrthoStitch.exe
 ) else (
     echo ==> Building from orthostitch.spec …
-    pyinstaller --clean --noconfirm orthostitch.spec
+    "%PY%" -m PyInstaller --clean --noconfirm orthostitch.spec
     if errorlevel 1 goto :err
     echo.
     echo =^=^> Built: dist\OrthoStitch\

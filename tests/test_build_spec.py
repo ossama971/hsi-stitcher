@@ -41,3 +41,15 @@ def test_spec_bundles_every_src_module():
     hidden = set(_analysis_list("hiddenimports"))
     src = {p.stem for p in (ROOT / "src").glob("*.py")} - {"__init__", "gui", "rthook_cv2"}
     assert src <= hidden, f"src modules missing from hiddenimports: {sorted(src - hidden)}"
+
+
+# pulled in only through optional imports (e.g. scipy's array-API support tries
+# torch) when they happen to be installed where the app is built; never used
+HEAVY_UNUSED = {"torch", "torchvision", "transformers", "datasets", "tensorflow",
+                "jax", "dask", "xarray", "seaborn", "sklearn", "skimage"}
+
+
+def test_spec_excludes_heavy_unused_packages():
+    missing = HEAVY_UNUSED - set(_analysis_list("excludes"))
+    assert not missing, f"orthostitch.spec should exclude {sorted(missing)}"
+    assert not (HEAVY_UNUSED & _top_level_imports())      # and the app truly doesn't use them

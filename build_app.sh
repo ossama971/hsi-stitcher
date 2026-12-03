@@ -9,8 +9,12 @@
 #   dist/OrthoStitch/          portable directory (all platforms)
 #   dist/OrthoStitch.app       macOS .app bundle  (macOS only)
 #
-# Requirements: Python 3.9+, the project's requirements.txt already installed.
-#   pip install -r requirements.txt
+# Requirements: Python 3.9+ (python3 on PATH, or set PYTHON=...).
+# The script builds from its own clean virtual environment holding only
+# requirements.txt + PyInstaller, so other packages in your Python (torch, ...)
+# cannot leak into the app. It lives outside the project folder (which may be
+# cloud-synced): ~/.cache/orthostitch/build-venv, or set BUILD_VENV=...
+# The first run downloads the dependencies; later runs reuse them.
 
 set -euo pipefail
 
@@ -22,9 +26,17 @@ for arg in "$@"; do
     [[ "$arg" == "--onefile" ]] && ONEFILE=1
 done
 
-# ── install / upgrade PyInstaller ────────────────────────────────────────────
-echo "==> Installing / upgrading PyInstaller …"
-pip install --quiet --upgrade pyinstaller
+# ── isolated build environment ───────────────────────────────────────────────
+PYTHON="${PYTHON:-python3}"
+BUILD_VENV="${BUILD_VENV:-${XDG_CACHE_HOME:-$HOME/.cache}/orthostitch/build-venv}"
+if [[ ! -x "$BUILD_VENV/bin/python" ]]; then
+    echo "==> Creating build environment in $BUILD_VENV …"
+    "$PYTHON" -m venv "$BUILD_VENV"
+fi
+echo "==> Installing requirements + PyInstaller into the build environment …"
+"$BUILD_VENV/bin/python" -m pip install --quiet --upgrade pip
+"$BUILD_VENV/bin/python" -m pip install --quiet -r requirements.txt pyinstaller
+PYI=("$BUILD_VENV/bin/python" -m PyInstaller)
 
 # ── clean previous build artefacts ───────────────────────────────────────────
 echo "==> Cleaning previous build …"
@@ -33,7 +45,7 @@ rm -rf build/ dist/ __pycache__/
 # ── build ────────────────────────────────────────────────────────────────────
 if [[ $ONEFILE -eq 1 ]]; then
     echo "==> Building single-file variant …"
-    pyinstaller --clean --noconfirm \
+    "${PYI[@]}" --clean --noconfirm \
         --onefile \
         --windowed \
         --name OrthoStitch \
@@ -52,7 +64,7 @@ if [[ $ONEFILE -eq 1 ]]; then
     echo "==> Built: dist/OrthoStitch"
 else
     echo "==> Building from orthostitch.spec …"
-    pyinstaller --clean --noconfirm orthostitch.spec
+    "${PYI[@]}" --clean --noconfirm orthostitch.spec
     echo ""
     echo "==> Built: dist/OrthoStitch/"
     if [[ "$OSTYPE" == "darwin"* ]]; then

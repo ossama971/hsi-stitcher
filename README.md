@@ -294,13 +294,9 @@ Keep each modality in its own subdirectory.
 
 ## Building the executable yourself
 
-PyInstaller cannot cross-compile: you must build on the target OS. On each machine:
+PyInstaller cannot cross-compile: you must build on the target OS. On each machine, from the repository root:
 
 ```bash
-# Install dependencies first
-pip install -r requirements.txt
-
-# Build (from the hsi_stitcher/ directory)
 bash build_app.sh           # macOS / Linux
 build_app.bat               # Windows
 
@@ -309,6 +305,8 @@ bash build_app.sh --onefile
 ```
 
 Output goes to `dist/OrthoStitch/` (folder) and `dist/OrthoStitch.app` (macOS bundle).
+
+The scripts build from their **own clean virtual environment**, which contains only `requirements.txt` and PyInstaller. Anything else installed in your Python (e.g. torch) therefore can't leak into the app and inflate it. The environment lives outside the project folder: `~/.cache/orthostitch/build-venv` (macOS/Linux) or `%LOCALAPPDATA%\orthostitch\build-venv` (Windows). Set `BUILD_VENV` to put it elsewhere and `PYTHON` to choose the interpreter. The first build downloads the dependencies; later builds reuse them.
 
 ### GitHub Actions automated builds
 
