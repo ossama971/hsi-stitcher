@@ -78,7 +78,8 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=['src/rthook_cv2.py'],
-    excludes=['tkinter', 'matplotlib', 'pandas', 'IPython', 'notebook'],
+    # matplotlib is NOT excluded: the evaluation figures (eval_figures) need it
+    excludes=['tkinter', 'pandas', 'IPython', 'notebook'],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     noarchive=False,

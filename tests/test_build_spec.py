@@ -1,0 +1,43 @@
+"""Guards for the PyInstaller spec: the packaged app must contain what it imports."""
+import ast
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _analysis_list(kwarg):
+    """Literal list given to Analysis(<kwarg>=...) in orthostitch.spec
+    (for `hidden + [...]`, the literal part)."""
+    tree = ast.parse((ROOT / "orthostitch.spec").read_text())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "Analysis":
+            for kw in node.keywords:
+                if kw.arg == kwarg:
+                    val = kw.value
+                    if isinstance(val, ast.BinOp):
+                        val = val.right
+                    return [ast.literal_eval(e) for e in val.elts]
+    raise AssertionError(f"Analysis({kwarg}=...) not found in orthostitch.spec")
+
+
+def _top_level_imports():
+    """Top-level package names imported anywhere in src/ (incl. lazy imports)."""
+    names = set()
+    for f in (ROOT / "src").glob("*.py"):
+        for node in ast.walk(ast.parse(f.read_text())):
+            if isinstance(node, ast.Import):
+                names |= {a.name.split(".")[0] for a in node.names}
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                names.add(node.module.split(".")[0])
+    return names
+
+
+def test_spec_excludes_nothing_the_app_imports():
+    clash = set(_analysis_list("excludes")) & _top_level_imports()
+    assert not clash, f"orthostitch.spec excludes modules the app imports: {sorted(clash)}"
+
+
+def test_spec_bundles_every_src_module():
+    hidden = set(_analysis_list("hiddenimports"))
+    src = {p.stem for p in (ROOT / "src").glob("*.py")} - {"__init__", "gui", "rthook_cv2"}
+    assert src <= hidden, f"src modules missing from hiddenimports: {sorted(src - hidden)}"
